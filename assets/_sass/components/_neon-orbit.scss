@@ -31,6 +31,10 @@
     will-change: transform, opacity;
   }
 
+  .neon-ghost {
+    will-change: transform, opacity;
+  }
+
   .neon-dot--back {
     z-index: -1;
   }
@@ -38,14 +42,16 @@
 
 // Atom: die Akzentfarben je Punkt
 .neon-name.orbit-accent {
-  .neon-dot--left {
+  .neon-dot--left,
+  .neon-ghost--left {
     --neon-dot-core: var(--neon-umlaut-accent-1, #00ffff);
     --neon-dot-glow-strong: var(--neon-umlaut-accent-glow-1, rgb(0 255 255 / 85%));
     --neon-dot-glow-mid: var(--neon-umlaut-accent-glow-mid-1, rgb(0 255 255 / 70%));
     --neon-dot-glow-soft: var(--neon-umlaut-accent-glow-soft-1, rgb(0 255 255 / 50%));
   }
 
-  .neon-dot--right {
+  .neon-dot--right,
+  .neon-ghost--right {
     --neon-dot-core: var(--neon-umlaut-accent-2, #ff00cc);
     --neon-dot-glow-strong: var(--neon-umlaut-accent-glow-2, rgb(255 0 204 / 85%));
     --neon-dot-glow-mid: var(--neon-umlaut-accent-glow-mid-2, rgb(255 0 204 / 70%));
@@ -54,11 +60,37 @@
 }
 
 // Kurz vor dem Treffen werden beide Punkte weiß
-.neon-name.orbit-flash .neon-dot {
+.neon-name.orbit-flash .neon-dot,
+.neon-name.orbit-flash .neon-ghost {
   --neon-dot-core: #{$white};
   --neon-dot-glow-strong: rgb(255 255 255 / 95%);
   --neon-dot-glow-mid: rgb(255 255 255 / 80%);
   --neon-dot-glow-soft: rgb(255 255 255 / 60%);
+}
+
+// Schweif: Nachleuchter hinter jedem Punkt, nur im Explosionsende bei hohem
+// Tempo. Wie die Punkte Inline-Blöcke ohne Vorschub am selben Anker, das
+// Skript legt sie an und führt nur transform und opacity. Schlankerer
+// Schein als die Punkte, damit die acht Elemente billig bleiben
+.neon-ghost {
+  --neon-dot-core: var(--neon-umlaut-dot-color, #ffffff);
+  --neon-dot-glow-strong: var(--neon-umlaut-dot-glow-strong, rgb(255 0 204 / 100%));
+  --neon-dot-glow-mid: var(--neon-umlaut-dot-glow-mid, rgb(255 0 204 / 85%));
+
+  position: relative;
+  top: var(--neon-umlaut-dot-offset-top, -0.04em);
+  left: calc(var(--neon-orbit-center-x, 0.23em) - var(--neon-umlaut-pad, 0.02em));
+  display: inline-block;
+  vertical-align: top;
+  width: var(--neon-umlaut-dot-size, 0.18em);
+  height: var(--neon-umlaut-dot-size, 0.18em);
+  margin-right: calc(-1 * var(--neon-umlaut-dot-size, 0.18em));
+  border-radius: $radius-pill;
+  background: var(--neon-dot-core);
+  box-shadow: 0 0 6px var(--neon-dot-glow-strong),
+    0 0 15px var(--neon-dot-glow-mid);
+  opacity: 0;
+  pointer-events: none;
 }
 
 // Der Blitz: ein einmal gemaltes radiales Glühen in der Bahnmitte. Das

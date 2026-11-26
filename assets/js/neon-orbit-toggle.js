@@ -63,10 +63,12 @@
   // Wegpunkte zurück in die Ruhelage, Größe je Wegpunkt
   const SCATTER = { dur: 3, scales: [1.5, 0.8, 1.2, 1, 1] };
   // Ende „Explosion“: Die Punkte bleiben auf ihren Bahnen und drehen in
-  // spinUp Sekunden hoch, jeder auf sein eigenes, gewürfeltes boost-Faches.
-  // Eigene Faktoren, weil die Umläufe 3,4 s und 4,6 s im Takt 17 : 23
-  // stehen: Mit gleichem Faktor wiederholt sich die Bewegung, und manche
-  // Läufe verfehlen sich für immer. Die Präzession dreht im Mittel beider
+  // spinUp Sekunden hoch, jeder auf sein eigenes, gewürfeltes boost-Faches,
+  // danach weiter um climb je Sekunde bis zu einer eigenen Obergrenze cap
+  // (darüber springt ein Punkt je Bild um mehr als seine Größe). Eigene
+  // Faktoren, weil die Umläufe 3,4 s und 4,6 s im Takt 17 : 23 stehen: Mit
+  // gleichem Faktor wiederholt sich die Bewegung, und manche Läufe
+  // verfehlen sich für immer. Die Präzession dreht im Mittel beider
   // Faktoren mit, die Bahnen kippen also gleichmäßig mit dem Umlauf. Beide
   // Schalen gleiten in shellMerge Sekunden auf einen gemeinsamen Radius
   // (sonst bleiben sie im Raum immer 0,08 em auseinander), die Neigung der
@@ -74,7 +76,7 @@
   // Punkte auf derselben Bahn, gegenläufig, und der Zusammenstoß ist
   // unvermeidlich. Vorher passiert er, wenn er passiert: sobald sich die
   // Mittelpunkte im Raum näher als hit em kommen. Nichts zieht die Punkte
-  // zusammen. Simulation (1500 Läufe): Median 9 s, p90 16 s, längster 21 s.
+  // zusammen. Simulation (1500 Läufe): Median 8 s, p90 13 s, längster 20 s.
   // limit: Notbremse in Sekunden, dann gilt die engste Begegnung.
   // Streifen sich die Punkte nur (Mittelpunkte näher als graze em, eine
   // Punktgröße), glimmen sie kurz auf: glint Sekunden lang, um glintScale
@@ -83,30 +85,53 @@
   // Punkte werden vorher weiß, peak Blitz am größten, glow Blitz verglüht,
   // fade Punkte ausgeblendet, back wieder in der Ruhelage
   const EXPLOSION = {
-    spinUp: [2.5, 3.5], boost: [3, 5], shellMerge: 3, close: [15, 22], hit: 0.03, limit: 25,
+    spinUp: [2.5, 3.5], boost: [3, 5], climb: 0.4, cap: [7, 8.5], shellMerge: 3, close: [17, 23],
+    hit: 0.03, limit: 25,
     graze: 0.18, glint: 0.15, glintScale: 0.35, glintGap: 0.5,
     white: 0.4, peak: 0.32, glow: 0.8, fade: 1.25, back: 1.75,
+  };
+  // Schweif im Explosionsende: n Nachleuchter je Punkt auf der Bahn hinter
+  // ihm, je lag Sekunden zurück (bei mehr Tempo also länger), kleiner und
+  // blasser nach scales und ops. Er blendet zwischen dem from- und dem
+  // full-Fachen der Grunddrehzahl ein. Beim Zusammenstoß läuft er in den
+  // Trefferort nach
+  const TAIL = {
+    n: 6, lag: 0.022, from: 2.5, full: 4,
+    scales: [0.92, 0.84, 0.76, 0.68, 0.6, 0.52], ops: [0.75, 0.55, 0.4, 0.28, 0.18, 0.1],
   };
 
   // Lage im Explosionsende t Sekunden nach dem Beenden. depth: Tiefe im
   // Raum in em (die Bahn ist ein geneigter Kreis, squash = Kosinus der
   // Neigung), für den Abstand der Mittelpunkte im Raum
   const explosionRaw = (m, run, e, t, i) => {
-    const ang = e.ang[i] + dotDir(m, run, i) * e.omega[i] * boosted(t, e.spinUp, e.boost[i]);
+    const b = [0, 1].map((k) => boosted(t, e.spinUp, e.boost[k], EXPLOSION.climb, e.cap[k]));
+    const ang = e.ang[i] + dotDir(m, run, i) * e.omega[i] * b[i];
     const close = 1 - Math.min(1, t / e.close);
-    const tilt = e.tilt[i] * close + e.precess + e.wp * boosted(t, e.spinUp, (e.boost[0] + e.boost[1]) / 2);
+    const tilt = e.tilt[i] * close + e.precess + e.wp * (b[0] + b[1]) / 2;
     const r = e.r[i] + (e.rShell - e.r[i]) * smooth(t / EXPLOSION.shellMerge);
     const p = polar(m.center.x, m.center.y, r, ang, tilt, e.squash);
     p.depth = r * p.z * Math.sqrt(1 - e.squash * e.squash);
     return p;
   };
 
-  // Integral einer Drehzahl, die mit smoothstep in T Sekunden von 1 auf G
-  // steigt: t + (G − 1)·∫ smoothstep
-  const boosted = (t, T, G) => {
+  // Drehzahlfaktor: mit smoothstep in T Sekunden von 1 auf G, danach um k
+  // je Sekunde weiter bis höchstens C
+  const boostFactor = (t, T, G, k = 0, C = G) => {
+    if (t < T) { const x = Math.max(0, t / T); return 1 + (G - 1) * x * x * (3 - 2 * x); }
+    return Math.min(C, G + k * (t - T));
+  };
+
+  // Integral davon: bis T  t + (G − 1)·∫ smoothstep, danach die Gerade
+  // G + k·u bis zur Obergrenze C, dann C
+  const boosted = (t, T, G, k = 0, C = G) => {
     const x = Math.min(1, t / T);
-    const ramp = T * (x * x * x - (x * x * x * x) / 2) + Math.max(0, t - T);
-    return t + (G - 1) * ramp;
+    if (t <= T) return t + (G - 1) * T * (x * x * x - (x * x * x * x) / 2);
+    const u = t - T;
+    const atT = T + (G - 1) * T / 2;
+    if (k <= 0 || G >= C) return atT + Math.min(G, C) * u;
+    const uCap = (C - G) / k;
+    if (u <= uCap) return atT + G * u + k * u * u / 2;
+    return atT + G * uCap + k * uCap * uCap / 2 + C * (u - uCap);
   };
 
   // Deckkraft ganz hinten auf der Bahn (vorne 1)
@@ -281,7 +306,7 @@
     if (dots.length !== 2) return null;
 
     const st = { scope, umlaut, dots, rest: readRest(umlaut), mode: null, phase: 'rest',
-      t0: 0, end: null, stopPending: false, raf: 0, pausedAt: null, flash: null, flashAnim: null, run: null };
+      t0: 0, end: null, stopPending: false, raf: 0, pausedAt: null, flash: null, flashAnim: null, run: null, ghosts: null };
     const runOf = () => st.run;
 
     // Punkt i an Lage p (em, relativ zur Ruhe-Mitte) zeichnen. translate
@@ -316,7 +341,7 @@
       st.stopPending = false;
       if (st.flashAnim) st.flashAnim.cancel();
       st.flashAnim = null;
-      dots.forEach((d) => {
+      [...dots, ...(st.ghosts ? st.ghosts.flat() : [])].forEach((d) => {
         d.removeAttribute('style');
         d.classList.remove('neon-dot--back');
       });
@@ -430,6 +455,7 @@
       e.rShell = (m.r + m.rInner) / 2;
       e.spinUp = rnd(...EXPLOSION.spinUp);
       e.boost = [0, 1].map(() => rnd(...EXPLOSION.boost));
+      e.cap = [0, 1].map(() => rnd(...EXPLOSION.cap));
       e.close = rnd(...EXPLOSION.close);
       // Den Ablauf vorausrechnen (jede Millisekunde): der erste Zusammenstoß
       // und die Streifer davor, je mit dem Moment der engsten Annäherung
@@ -508,6 +534,44 @@
       ], { duration: dur * 1000, delay: tc * 1000 });
     };
 
+    // Schweif: Nachleuchter einmal anlegen, wie die Punkte ohne Text und vor
+    // ihnen im DOM (sie liegen darunter)
+    const ensureGhosts = () => {
+      if (st.ghosts) return;
+      st.ghosts = dots.map((d, i) => Array.from({ length: TAIL.n }, () => {
+        const g = document.createElement('span');
+        g.className = `neon-ghost neon-ghost--${i === 0 ? 'left' : 'right'}`;
+        g.setAttribute('aria-hidden', 'true');
+        umlaut.insertBefore(g, dots[0]);
+        return g;
+      }));
+    };
+
+    // Nachleuchter j von Punkt i zeigt die Lage lag·(j + 1) Sekunden zuvor.
+    // Nach dem Zusammenstoß bleibt die Zeit am Trefferort stehen, so läuft
+    // der Schweif dort hinein und erlischt
+    const paintGhosts = (m, run, e, t) => {
+      if (!st.ghosts) return;
+      const tt = Math.min(t, e.tc);
+      st.ghosts.forEach((row, i) => {
+        const f = boostFactor(tt, e.spinUp, e.boost[i], EXPLOSION.climb, e.cap[i]);
+        const amount = smooth((f - TAIL.from) / (TAIL.full - TAIL.from));
+        row.forEach((g, j) => {
+          const tg = t - (j + 1) * TAIL.lag;
+          if (amount <= 0 || tg < 0 || tg >= e.tc) {
+            g.style.opacity = '0';
+            return;
+          }
+          const p = explosionRaw(m, run, e, tg, i);
+          const sc = (1 + m.depthScale * p.z) * TAIL.scales[j];
+          const op = (1 - (1 - DEPTH_OPACITY) * ((1 - p.z) / 2)) * TAIL.ops[j] * amount;
+          g.style.transform = `translate(${(p.x + st.rest.mid).toFixed(4)}em, ${p.y.toFixed(4)}em) scale(${sc.toFixed(4)})`;
+          g.style.opacity = op.toFixed(3);
+          g.classList.toggle('neon-dot--back', p.z < -0.05);
+        });
+      });
+    };
+
     // Aufglimmen beim Streifen: ein Sinusbogen um den Moment der engsten
     // Annäherung, 0 außerhalb
     const glintAt = (e, t) => {
@@ -522,6 +586,7 @@
       const { white, glow, fade, back } = EXPLOSION;
       const run = runOf(st.mode);
       const tc = e.tc;
+      paintGhosts(m, run, e, t);
       if (t < tc) {
         // Immer schneller kreisen, bis zum Zusammenstoß
         const pos = [0, 1].map((i) => explosionRaw(m, run, e, t, i));
@@ -556,7 +621,7 @@
         const tt = (now - st.t0) / 1000;
         if (st.stopPending && tt >= runOf().settle) {
           beginEnd(now);
-          if (m.ende === 'explosion') startFlash();
+          if (m.ende === 'explosion') { ensureGhosts(); startFlash(); }
         } else {
           const pos = [0, 1].map((i) => orbitPos(m, runOf(st.mode), st.rest, tt, i));
           const dz = depth(pos);
