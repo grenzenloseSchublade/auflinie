@@ -8,8 +8,9 @@
  *   zufällige Richtungen über den Hero und kehren in die Ruhelage zurück.
  * - 3 Klicks, „Atom“: Punkt 1 cyan, Punkt 2 magenta, jeder auf einer
  *   eigenen Ellipse um das „u“, hinten hinter den Buchstaben. Ende: Die
- *   Punkte kreiseln schneller nach innen, treffen sich, ein Blitz, dann
- *   tauchen sie in der Ruhelage wieder auf.
+ *   Punkte kreiseln immer schneller, ihre Bahnen schließen sich langsam,
+ *   bis sie wirklich zusammenstoßen, ein Blitz, dann tauchen sie in der
+ *   Ruhelage wieder auf.
  * - Ein Modus endet nur mit derselben Klickzahl (Klickfenster 350 ms).
  *
  * Bewegt wird per requestAnimationFrame, nur transform und opacity (PERF-7).
@@ -61,25 +62,43 @@
   // Ende „Wegschwirren“: fünf Abschnitte gleicher Dauer durch vier
   // Wegpunkte zurück in die Ruhelage, Größe je Wegpunkt
   const SCATTER = { dur: 3, scales: [1.5, 0.8, 1.2, 1, 1] };
-  // Ende „Explosion“: Die Punkte bleiben auf ihren Bahnen, Umlauf und
-  // Präzession drehen in spinUp Sekunden auf das boost- bzw.
-  // precessBoost-Fache hoch. Die erste enge Begegnung auf dem Bildschirm
-  // danach (innerhalb search Sekunden, Abstand unter gap em) wird zum
-  // Zusammenstoß, dort entsteht der Blitz. In den letzten merge Sekunden
-  // ziehen beide Punkte auf ihre gemeinsame Mitte. Ab dem Zusammenstoß
-  // (Sekunden): white Punkte werden vorher weiß, peak Blitz am größten,
-  // glow Blitz verglüht, fade Punkte ausgeblendet, back wieder in der
-  // Ruhelage
+  // Ende „Explosion“: Die Punkte bleiben auf ihren Bahnen und drehen in
+  // spinUp Sekunden hoch, jeder auf sein eigenes, gewürfeltes boost-Faches.
+  // Eigene Faktoren, weil die Umläufe 3,4 s und 4,6 s im Takt 17 : 23
+  // stehen: Mit gleichem Faktor wiederholt sich die Bewegung, und manche
+  // Läufe verfehlen sich für immer. Die Präzession dreht im Mittel beider
+  // Faktoren mit, die Bahnen kippen also gleichmäßig mit dem Umlauf. Beide
+  // Schalen gleiten in shellMerge Sekunden auf einen gemeinsamen Radius
+  // (sonst bleiben sie im Raum immer 0,08 em auseinander), die Neigung der
+  // Bahnen geht in close Sekunden gleichmäßig auf 0. Dann liegen beide
+  // Punkte auf derselben Bahn, gegenläufig, und der Zusammenstoß ist
+  // unvermeidlich. Vorher passiert er, wenn er passiert: sobald sich die
+  // Mittelpunkte im Raum näher als hit em kommen. Nichts zieht die Punkte
+  // zusammen. Simulation (1500 Läufe): Median 9 s, p90 16 s, längster 21 s.
+  // limit: Notbremse in Sekunden, dann gilt die engste Begegnung.
+  // Streifen sich die Punkte nur (Mittelpunkte näher als graze em, eine
+  // Punktgröße), glimmen sie kurz auf: glint Sekunden lang, um glintScale
+  // größer, höchstens alle glintGap Sekunden (WCAG 2.3.1) und nicht mehr,
+  // wenn sie schon weiß werden. Ab dem Zusammenstoß (Sekunden): white
+  // Punkte werden vorher weiß, peak Blitz am größten, glow Blitz verglüht,
+  // fade Punkte ausgeblendet, back wieder in der Ruhelage
   const EXPLOSION = {
-    spinUp: [4, 5], boost: 3.5, precessBoost: 12, search: 2, gap: 0.2, merge: 0.25,
+    spinUp: [2.5, 3.5], boost: [3, 5], shellMerge: 3, close: [15, 22], hit: 0.03, limit: 25,
+    graze: 0.18, glint: 0.15, glintScale: 0.35, glintGap: 0.5,
     white: 0.4, peak: 0.32, glow: 0.8, fade: 1.25, back: 1.75,
   };
 
-  // Lage im Explosionsende t Sekunden nach dem Beenden, ohne Zusammenziehen
+  // Lage im Explosionsende t Sekunden nach dem Beenden. depth: Tiefe im
+  // Raum in em (die Bahn ist ein geneigter Kreis, squash = Kosinus der
+  // Neigung), für den Abstand der Mittelpunkte im Raum
   const explosionRaw = (m, run, e, t, i) => {
-    const ang = e.ang[i] + dotDir(m, run, i) * e.omega[i] * boosted(t, e.spinUp, EXPLOSION.boost);
-    const tilt = m.tilts[i] + e.precess + e.wp * boosted(t, e.spinUp, EXPLOSION.precessBoost);
-    return polar(m.center.x, m.center.y, dotR(m, run, i), ang, tilt, m.squash);
+    const ang = e.ang[i] + dotDir(m, run, i) * e.omega[i] * boosted(t, e.spinUp, e.boost[i]);
+    const close = 1 - Math.min(1, t / e.close);
+    const tilt = e.tilt[i] * close + e.precess + e.wp * boosted(t, e.spinUp, (e.boost[0] + e.boost[1]) / 2);
+    const r = e.r[i] + (e.rShell - e.r[i]) * smooth(t / EXPLOSION.shellMerge);
+    const p = polar(m.center.x, m.center.y, r, ang, tilt, e.squash);
+    p.depth = r * p.z * Math.sqrt(1 - e.squash * e.squash);
+    return p;
   };
 
   // Integral einer Drehzahl, die mit smoothstep in T Sekunden von 1 auf G
@@ -395,35 +414,51 @@
         });
         return;
       }
-      // Explosion: Startwinkel, Neigung und Drehzahlen auf der Bahn, stetig
-      // aus dem Moment des Beendens (das Ende beginnt nie im Einlauf)
+      // Explosion: Winkel, Neigung, Radius, Stauchung und Drehzahlen auf
+      // der Bahn, stetig aus dem Moment des Beendens (das Ende beginnt nie
+      // im Einlauf, die Federn stehen aber erst zu gut 98 % am Ziel)
       const run = runOf(st.mode);
       const e = st.end;
+      const ps = spring(tt, run.tauS);
       e.ang = [0, 1].map((i) => orbitAngle(m, run, tt, i));
       e.precess = precessAngle(run, tt);
       e.omega = [0, 1].map((i) => (360 / dotPeriod(m, run, i)) * (1 - Math.exp(-tt / run.tauW)));
       e.wp = (run.precess || 0) * (1 - Math.exp(-tt / WIRBEL.tauPrecess));
+      e.tilt = m.tilts.map((tl) => tl * ps);
+      e.squash = 1 + (m.squash - 1) * ps;
+      e.r = [0, 1].map((i) => run.from[i].r + (dotR(m, run, i) - run.from[i].r) * spring(tt, run.tauR));
+      e.rShell = (m.r + m.rInner) / 2;
       e.spinUp = rnd(...EXPLOSION.spinUp);
-      // Ort des Zusammenstoßes: erste enge Begegnung nach dem Hochdrehen,
-      // sonst die engste im Suchfenster
-      const step = 1 / 240;
+      e.boost = [0, 1].map(() => rnd(...EXPLOSION.boost));
+      e.close = rnd(...EXPLOSION.close);
+      // Den Ablauf vorausrechnen (jede Millisekunde): der erste Zusammenstoß
+      // und die Streifer davor, je mit dem Moment der engsten Annäherung
+      const step = 1 / 1000;
       const gapAt = (t) => {
         const [a, b] = [0, 1].map((i) => explosionRaw(m, run, e, t, i));
-        return Math.hypot(a.x - b.x, a.y - b.y);
+        return Math.hypot(a.x - b.x, a.y - b.y, a.depth - b.depth);
       };
-      let best = { t: e.spinUp, d: Infinity };
-      let prev = gapAt(e.spinUp);
-      let cur = gapAt(e.spinUp + step);
-      for (let t = e.spinUp + step; t < e.spinUp + EXPLOSION.search; t += step) {
-        const next = gapAt(t + step);
-        if (cur <= prev && cur <= next) {
-          if (cur < EXPLOSION.gap) { best = { t, d: cur }; break; }
-          if (cur < best.d) best = { t, d: cur };
+      let best = { t: EXPLOSION.limit, d: Infinity };
+      const grazes = [];
+      let graze = null;
+      for (let k = 0; k * step <= EXPLOSION.limit; k++) {
+        const t = k * step;
+        const d = gapAt(t);
+        if (d < best.d) best = { t, d };
+        if (d < EXPLOSION.hit) break;
+        if (d < EXPLOSION.graze) {
+          if (!graze || d < graze.d) graze = { t, d };
+        } else if (graze) {
+          grazes.push(graze.t);
+          graze = null;
         }
-        prev = cur;
-        cur = next;
       }
       e.tc = best.t;
+      e.glints = [];
+      grazes.forEach((t) => {
+        const last = e.glints[e.glints.length - 1];
+        if (t < e.tc - EXPLOSION.white - EXPLOSION.glint && (last === undefined || t - last >= EXPLOSION.glintGap)) e.glints.push(t);
+      });
       const [a, b] = [0, 1].map((i) => explosionRaw(m, run, e, e.tc, i));
       e.hit = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, z: 1 };
     };
@@ -473,21 +508,28 @@
       ], { duration: dur * 1000, delay: tc * 1000 });
     };
 
+    // Aufglimmen beim Streifen: ein Sinusbogen um den Moment der engsten
+    // Annäherung, 0 außerhalb
+    const glintAt = (e, t) => {
+      const g = EXPLOSION.glint;
+      const tg = e.glints.find((x) => Math.abs(t - x) < g / 2);
+      return tg === undefined ? 0 : Math.sin(Math.PI * (t - tg + g / 2) / g);
+    };
+
     const frameExplosion = (t) => {
       const m = MODES[st.mode];
       const e = st.end;
-      const { merge, white, glow, fade, back } = EXPLOSION;
+      const { white, glow, fade, back } = EXPLOSION;
       const run = runOf(st.mode);
       const tc = e.tc;
       if (t < tc) {
-        // Immer schneller kreisen, zuletzt ziehen beide Punkte auf ihre
-        // gemeinsame Mitte (die Mitte läuft weiter, kein Abbremsen)
-        const raw = [0, 1].map((i) => explosionRaw(m, run, e, t, i));
-        const mid = { x: (raw[0].x + raw[1].x) / 2, y: (raw[0].y + raw[1].y) / 2, z: (raw[0].z + raw[1].z) / 2 };
-        const k = smooth((t - (tc - merge)) / merge);
-        const pos = raw.map((p) => ({ x: p.x + (mid.x - p.x) * k, y: p.y + (mid.y - p.y) * k, z: p.z + (mid.z - p.z) * k }));
-        const dz = depth(pos, 1 - k);
-        paint(pos, dz[0], dz[1], k < 1);
+        // Immer schneller kreisen, bis zum Zusammenstoß
+        const pos = [0, 1].map((i) => explosionRaw(m, run, e, t, i));
+        const dz = depth(pos);
+        const g = glintAt(e, t);
+        const sc = dz[0].map((s) => s * (1 + EXPLOSION.glintScale * g));
+        const op = dz[1].map((o) => o + (1 - o) * g);
+        paint(pos, sc, op, true);
         if (t > tc - white && !scope.classList.contains('orbit-flash')) setClass('orbit-flash', true);
         return;
       }

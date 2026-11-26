@@ -160,8 +160,10 @@ test.describe('Seiten-Module beim vollen Laden', () => {
     await page.clock.runFor(3000);
     await expect(name).toHaveClass(/orbit-accent/);
     expect(await lage()).not.toEqual(ruhe);
+    // Das Ende dreht hoch, bis die Punkte wirklich zusammenstoßen (Zufall,
+    // Notbremse nach 25 s), dazu Einlauf und Rückkehr
     await klicks(3);
-    await page.clock.runFor(14000);
+    await page.clock.runFor(34000);
     await expect(name).not.toHaveClass(/orbit-running/);
     expect(await lage()).toEqual(ruhe);
   });
