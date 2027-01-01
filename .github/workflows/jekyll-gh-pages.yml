@@ -31,7 +31,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
           cache: npm
@@ -87,7 +87,7 @@ jobs:
           echo "ruby=$(cat .ruby-version)" >> "$GITHUB_OUTPUT"
           echo "bundler=$(awk '/^BUNDLED WITH/ { getline; split($1, v, "."); print v[1] }' Gemfile.lock)" >> "$GITHUB_OUTPUT"
       - name: Setup Ruby
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1.345.0
+        uses: ruby/setup-ruby@34b365e1e32b15356c6b9ac5c747c8bcfc9ffd5b # v1.353.0
         with:
           bundler-cache: true
           cache-version: ruby-${{ steps.versions.outputs.ruby }}-bundler-${{ steps.versions.outputs.bundler }}
@@ -129,7 +129,7 @@ jobs:
       # der Job deploy trotzdem nicht (needs: build), das Artefakt verfällt
       # nach einem Tag.
       - name: Upload artifact
-        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5
         with:
           retention-days: 1
       - name: Review-Build mit Styleguide-Ansicht (wird nicht deployt)
